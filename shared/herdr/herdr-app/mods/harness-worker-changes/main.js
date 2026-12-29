@@ -201,7 +201,7 @@ export default class HarnessWorkerChanges extends View {
 
       const [brRes, stRes, nsRes, nscRes] = await Promise.all([
         exec("git", [...READ, "branch", "--show-current"], { cwd: root, timeout: 8000 }),
-        exec("git", [...READ, "status", "--porcelain=v1", "-uall"], { cwd: root, timeout: 10000 }),
+        exec("git", [...READ, "status", "--porcelain=v1", "-unormal"], { cwd: root, timeout: 10000 }),
         exec("git", [...READ, "diff", "--numstat"], { cwd: root, timeout: 10000 }),
         exec("git", [...READ, "diff", "--cached", "--numstat"], { cwd: root, timeout: 10000 }),
       ]);
@@ -234,8 +234,9 @@ export default class HarnessWorkerChanges extends View {
         if (untracked) code = "??";
         else if (xy.includes("D")) code = "D";
         else if (xy.includes("A")) code = "A";
+        const isDir = file.endsWith("/");
         const st = stats.get(file) || { add: 0, del: 0 };
-        list.push({ path: file, code, untracked, add: st.add, del: st.del });
+        list.push({ path: file, code, untracked, isDir, add: st.add, del: st.del });
       }
 
       this.files = list;
@@ -269,6 +270,10 @@ export default class HarnessWorkerChanges extends View {
     if (!this.repoRoot || !file) return;
     this.loadingDiff = true;
     try {
+      if (file.isDir) {
+        this.diffRows = [{ kind: "", num: "", text: "(untracked directory)" }];
+        return;
+      }
       if (file.untracked) {
         const full = `${this.repoRoot}/${file.path}`;
         const text = await readTextFile(full);
@@ -305,8 +310,16 @@ export default class HarnessWorkerChanges extends View {
         });
         out = res.stdout || "";
       }
-      const rows = parseDiffLines(out);
-      this.diffRows = rows.length ? rows : [{ kind: "", num: "", text: "(no text diff)" }];
+      const allRows = parseDiffLines(out);
+      const cappedRows = allRows.slice(0, 400);
+      if (allRows.length > 400) {
+        cappedRows.push({
+          kind: "@",
+          num: "",
+          text: `... (${allRows.length - 400} more lines truncated)`,
+        });
+      }
+      this.diffRows = cappedRows.length ? cappedRows : [{ kind: "", num: "", text: "(no text diff)" }];
     } catch {
       this.diffRows = [{ kind: "", num: "", text: "(failed to load diff)" }];
     } finally {
@@ -355,7 +368,11 @@ export default class HarnessWorkerChanges extends View {
     if (!this.repoRoot || !file) return;
     cx.spawn(async (cx2) => {
       try {
-        if (file.untracked) {
+        if (file.isDir) {
+        this.diffRows = [{ kind: "", num: "", text: "(untracked directory)" }];
+        return;
+      }
+      if (file.untracked) {
           const full = `${this.repoRoot}/${file.path}`;
           const res = await exec("rm", ["--", full], { timeout: 10000 });
           if (res.code !== 0) throw new Error(res.stderr || "rm failed");
@@ -576,7 +593,7 @@ export default class HarnessWorkerChanges extends View {
                 )
               )
               .children(
-                this.files.map((f) => {
+                this.files.slice(0, 150).map((f) => {
                   const sel = this.selectedFile === f.path;
                   return h_flex()
                     .id(`harness-wc-f-${f.path}`)
@@ -615,6 +632,16 @@ export default class HarnessWorkerChanges extends View {
                     );
                 })
               )
+              .when(this.files.length > 150, (e2) =>
+                e2.child(
+                  div()
+                    .px(7)
+                    .py(4)
+                    .text_size(10.8)
+                    .text_color(t.dim)
+                    .child(`... and ${this.files.length - 150} more files`)
+                )
+              )
           )
           // Selected file action bar
           .when(Boolean(activeFile), (e2) =>
@@ -652,7 +679,7 @@ export default class HarnessWorkerChanges extends View {
                         { h: 22, px: 7, textSize: 10.5 }
                       )
                     )
-                    .when(this.confirmRevert !== activeFile.path, (e3) =>
+                    .when(!activeFile.isDir && this.confirmRevert !== activeFile.path, (e3) =>
                       e3.child(
                         this.btn(
                           t,
@@ -666,7 +693,7 @@ export default class HarnessWorkerChanges extends View {
                         )
                       )
                     )
-                    .when(this.confirmRevert === activeFile.path, (e3) =>
+                    .when(!activeFile.isDir && this.confirmRevert === activeFile.path, (e3) =>
                       e3
                         .child(
                           this.btn(
