@@ -83,6 +83,9 @@ export default class HarnessWorkerChanges extends View {
     this.loading = false;
     this.loadingDiff = false;
     this.initializing = false;
+    this.acting = false;
+    this.undoStack = [];
+    this.redoStack = [];
     this.watch = null;
     this.watchedRoot = null;
     this.lastCount = null;
@@ -193,6 +196,10 @@ export default class HarnessWorkerChanges extends View {
       }
 
       const root = top.stdout.trim();
+      if (root !== this.repoRoot) {
+        this.undoStack = [];
+        this.redoStack = [];
+      }
       this.isGit = true;
       this.repoRoot = root;
       this.startWatch(root, cx);
@@ -228,17 +235,20 @@ export default class HarnessWorkerChanges extends View {
         if (file.includes(" -> ")) file = file.split(" -> ").pop();
         if (file.startsWith('"') && file.endsWith('"')) file = file.slice(1, -1);
         const untracked = xy === "??";
+        const staged = !untracked && xy[0] !== " ";
+        const hasUnstaged = untracked || xy[1] !== " ";
+        const accepted = staged && !hasUnstaged;
         let code = "M";
         if (untracked) code = "??";
         else if (xy.includes("D")) code = "D";
         else if (xy.includes("A")) code = "A";
         const isDir = file.endsWith("/");
         const st = stats.get(file) || { add: 0, del: 0 };
-        list.push({ path: file, code, untracked, isDir, add: st.add, del: st.del });
+        list.push({ path: file, code, untracked, staged, hasUnstaged, accepted, isDir, add: st.add, del: st.del });
       }
 
       this.files = list;
-      this.publishCount(list.length);
+      this.publishCount(list.filter((f) => !f.accepted).length);
 
       if (this.selectedFile && !list.some((f) => f.path === this.selectedFile)) {
         this.selectedFile = null;
@@ -360,6 +370,114 @@ export default class HarnessWorkerChanges extends View {
     });
   }
 
+  acceptFile(cx, file) {
+    if (this.acting || !this.repoRoot || !file || file.isDir || !file.hasUnstaged) return;
+    this.acting = true;
+    cx.notify();
+    cx.spawn(async (cx2) => {
+      try {
+        // Snapshot previous index entry so Undo restores exact prior state.
+        let prevMode = null;
+        let prevBlob = null;
+        const lsRes = await exec("git", [...READ, "ls-files", "--stage", "--", file.path], {
+          cwd: this.repoRoot,
+          timeout: 8000,
+        });
+        const lsLine = (lsRes.stdout || "").trim().split("\n")[0] || "";
+        const m = /^(\d+)\s+([0-9a-f]+)\s+\d+\t/.exec(lsLine);
+        if (m) {
+          prevMode = m[1];
+          prevBlob = m[2];
+        }
+
+        const addArgs = file.code === "D" ? ["add", "-A", "--", file.path] : ["add", "--", file.path];
+        const res = await exec("git", addArgs, { cwd: this.repoRoot, timeout: 10000 });
+        if (res.code !== 0) {
+          throw new Error((res.stderr || res.stdout || "git add failed").slice(0, 160));
+        }
+
+        this.undoStack.push({ path: file.path, prevMode, prevBlob });
+        if (this.undoStack.length > 50) this.undoStack.shift();
+        this.redoStack = [];
+        await this.scanRepo(cx2, false);
+      } catch (err) {
+        notify({ title: "Accept failed", body: String(err), level: "error" });
+      } finally {
+        this.acting = false;
+        cx2.notify();
+      }
+    });
+  }
+
+  undoAction(cx) {
+    if (this.acting || !this.repoRoot || this.undoStack.length === 0) return;
+    this.acting = true;
+    cx.notify();
+    const entry = this.undoStack.pop();
+    cx.spawn(async (cx2) => {
+      try {
+        let ok = false;
+        if (entry.prevBlob && entry.prevMode) {
+          const res = await exec(
+            "git",
+            ["update-index", "--cacheinfo", `${entry.prevMode},${entry.prevBlob},${entry.path}`],
+            { cwd: this.repoRoot, timeout: 10000 }
+          );
+          ok = res.code === 0;
+        } else {
+          let res = await exec("git", ["reset", "-q", "HEAD", "--", entry.path], {
+            cwd: this.repoRoot,
+            timeout: 10000,
+          });
+          if (res.code !== 0) {
+            res = await exec("git", ["rm", "--cached", "--", entry.path], {
+              cwd: this.repoRoot,
+              timeout: 10000,
+            });
+          }
+          ok = res.code === 0;
+        }
+        if (!ok) {
+          this.undoStack.push(entry);
+          throw new Error(`Could not undo ${entry.path}`);
+        }
+        this.redoStack.push(entry);
+        await this.scanRepo(cx2, false);
+      } catch (err) {
+        notify({ title: "Undo failed", body: String(err), level: "error" });
+      } finally {
+        this.acting = false;
+        cx2.notify();
+      }
+    });
+  }
+
+  redoAction(cx) {
+    if (this.acting || !this.repoRoot || this.redoStack.length === 0) return;
+    this.acting = true;
+    cx.notify();
+    const entry = this.redoStack.pop();
+    cx.spawn(async (cx2) => {
+      try {
+        const res = await exec("git", ["add", "-A", "--", entry.path], {
+          cwd: this.repoRoot,
+          timeout: 10000,
+        });
+        if (res.code !== 0) {
+          this.redoStack.push(entry);
+          throw new Error((res.stderr || res.stdout || "git add failed").slice(0, 160));
+        }
+        this.undoStack.push(entry);
+        await this.scanRepo(cx2, false);
+      } catch (err) {
+        notify({ title: "Redo failed", body: String(err), level: "error" });
+      } finally {
+        this.acting = false;
+        cx2.notify();
+      }
+    });
+  }
+
   btn(t, id, label, onClick, opts = {}) {
     const primary = Boolean(opts.primary);
     const danger = Boolean(opts.danger);
@@ -446,20 +564,61 @@ export default class HarnessWorkerChanges extends View {
           )
           .child(
             h_flex()
-              .id("harness-wc-refresh")
-              .size(24)
-              .flex_none()
+              .gap(2)
               .items_center()
-              .justify_center()
-              .text_color(t.dim)
-              .cursor_pointer()
-              .hover((s) => s.text_color(t.foreground))
-              .tooltip("Refresh")
-              .on_click((_e, cx2) => this.refresh(cx2))
               .child(
-                svg("mods/harness-worker-bar/refresh.svg")
-                  .size(13)
-                  .when(this.loading, (el) => el.spin(900))
+                h_flex()
+                  .id("harness-wc-undo")
+                  .size(22)
+                  .flex_none()
+                  .items_center()
+                  .justify_center()
+                  .text_color(this.undoStack.length > 0 && !this.acting ? t.muted : t.dim)
+                  .when(this.undoStack.length === 0 || this.acting, (el) => el.opacity(0.35))
+                  .when(this.undoStack.length > 0 && !this.acting, (el) =>
+                    el
+                      .cursor_pointer()
+                      .hover((s) => s.text_color(t.foreground))
+                      .on_click((_e, cx2) => this.undoAction(cx2))
+                  )
+                  .tooltip("Undo")
+                  .child(svg("mods/harness-worker-bar/undo.svg").size(13))
+              )
+              .child(
+                h_flex()
+                  .id("harness-wc-redo")
+                  .size(22)
+                  .flex_none()
+                  .items_center()
+                  .justify_center()
+                  .text_color(this.redoStack.length > 0 && !this.acting ? t.muted : t.dim)
+                  .when(this.redoStack.length === 0 || this.acting, (el) => el.opacity(0.35))
+                  .when(this.redoStack.length > 0 && !this.acting, (el) =>
+                    el
+                      .cursor_pointer()
+                      .hover((s) => s.text_color(t.foreground))
+                      .on_click((_e, cx2) => this.redoAction(cx2))
+                  )
+                  .tooltip("Redo")
+                  .child(svg("mods/harness-worker-bar/redo.svg").size(13))
+              )
+              .child(
+                h_flex()
+                  .id("harness-wc-refresh")
+                  .size(22)
+                  .flex_none()
+                  .items_center()
+                  .justify_center()
+                  .text_color(t.dim)
+                  .cursor_pointer()
+                  .hover((s) => s.text_color(t.foreground))
+                  .tooltip("Refresh")
+                  .on_click((_e, cx2) => this.refresh(cx2))
+                  .child(
+                    svg("mods/harness-worker-bar/refresh.svg")
+                      .size(13)
+                      .when(this.loading, (el) => el.spin(900))
+                  )
               )
           )
       )
@@ -545,8 +704,8 @@ export default class HarnessWorkerChanges extends View {
                         .w(18)
                         .text_size(10.5)
                         .font_semibold()
-                        .text_color(codeColor(f.code))
-                        .child(f.code)
+                        .text_color(f.accepted ? t.done : codeColor(f.code))
+                        .child(f.accepted ? "✓" : f.code)
                     )
                     .child(
                       div()
@@ -583,7 +742,9 @@ export default class HarnessWorkerChanges extends View {
                 .flex_none()
                 .px(8)
                 .py(6)
+                .gap(8)
                 .items_center()
+                .justify_between()
                 .bg(t.chrome)
                 .border_b(1)
                 .border_color(t.border)
@@ -596,6 +757,32 @@ export default class HarnessWorkerChanges extends View {
                     .text_color(t.foreground)
                     .truncate()
                     .child(activeFile.path)
+                )
+                .when(!activeFile.isDir && activeFile.hasUnstaged, (e3) =>
+                  e3.child(
+                    h_flex()
+                      .id("harness-wc-accept")
+                      .px(4)
+                      .h(20)
+                      .flex_none()
+                      .items_center()
+                      .text_size(10.8)
+                      .font_semibold()
+                      .text_color(t.accent)
+                      .cursor_pointer()
+                      .hover((s) => s.opacity(0.8))
+                      .on_click((_e, cx2) => this.acceptFile(cx2, activeFile))
+                      .child(this.acting ? "..." : "Accept")
+                  )
+                )
+                .when(!activeFile.isDir && activeFile.accepted, (e3) =>
+                  e3.child(
+                    div()
+                      .flex_none()
+                      .text_size(10.5)
+                      .text_color(t.done)
+                      .child("Accepted")
+                  )
                 )
             )
           )
