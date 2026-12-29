@@ -83,7 +83,6 @@ export default class HarnessWorkerChanges extends View {
     this.loading = false;
     this.loadingDiff = false;
     this.initializing = false;
-    this.confirmRevert = null;
     this.watch = null;
     this.watchedRoot = null;
     this.lastCount = null;
@@ -171,7 +170,6 @@ export default class HarnessWorkerChanges extends View {
         this.cwd = cwd;
         this.selectedFile = null;
         this.diffRows = [];
-        this.confirmRevert = null;
       }
       if (!cwd) {
         this.isGit = false;
@@ -245,7 +243,6 @@ export default class HarnessWorkerChanges extends View {
       if (this.selectedFile && !list.some((f) => f.path === this.selectedFile)) {
         this.selectedFile = null;
         this.diffRows = [];
-        this.confirmRevert = null;
       } else if (this.selectedFile) {
         const cur = list.find((f) => f.path === this.selectedFile);
         if (cur) await this.fetchDiff(cur);
@@ -329,7 +326,6 @@ export default class HarnessWorkerChanges extends View {
 
   selectFile(cx, file) {
     this.selectedFile = file.path;
-    this.confirmRevert = null;
     this.diffRows = [];
     cx.notify();
     cx.spawn(async (cx2) => {
@@ -361,69 +357,6 @@ export default class HarnessWorkerChanges extends View {
         this.initializing = false;
         cx2.notify();
       }
-    });
-  }
-
-  revertFile(cx, file) {
-    if (!this.repoRoot || !file) return;
-    cx.spawn(async (cx2) => {
-      try {
-        if (file.isDir) {
-        this.diffRows = [{ kind: "", num: "", text: "(untracked directory)" }];
-        return;
-      }
-      if (file.untracked) {
-          const full = `${this.repoRoot}/${file.path}`;
-          const res = await exec("rm", ["--", full], { timeout: 10000 });
-          if (res.code !== 0) throw new Error(res.stderr || "rm failed");
-          notify({ title: "File deleted", body: file.path, level: "info" });
-        } else {
-          let res = await exec(
-            "git",
-            ["restore", "--staged", "--worktree", "--", file.path],
-            { cwd: this.repoRoot, timeout: 10000 }
-          );
-          if (res.code !== 0) {
-            res = await exec("git", ["checkout", "--", file.path], {
-              cwd: this.repoRoot,
-              timeout: 10000,
-            });
-          }
-          if (res.code !== 0) throw new Error(res.stderr || "git restore failed");
-          notify({ title: "Changes reverted", body: file.path, level: "info" });
-        }
-        this.confirmRevert = null;
-        this.selectedFile = null;
-        this.diffRows = [];
-        await this.scanRepo(cx2, false);
-      } catch (err) {
-        notify({ title: "Revert failed", body: String(err), level: "error" });
-      }
-      cx2.notify();
-    });
-  }
-
-  askReview(cx, file) {
-    const msg = `Please review the changes in "${file.path}" on worker "${this.workerName || "worker"}" (${this.repoRoot || this.cwd}).`;
-    cx.spawn(async (cx2) => {
-      try {
-        const res = await exec("herdr-harness", ["send-coordinator", "--message", msg], {
-          timeout: 20000,
-        });
-        const parsed = res.stdout ? JSON.parse(res.stdout) : {};
-        if (parsed.ok) {
-          notify({ title: "Review request sent", body: file.path, level: "success" });
-        } else {
-          notify({
-            title: "Sir RWA is offline",
-            body: parsed.error || "Start Sir RWA from the sidebar first.",
-            level: "warning",
-          });
-        }
-      } catch (err) {
-        notify({ title: "Failed to send", body: String(err), level: "error" });
-      }
-      cx2.notify();
     });
   }
 
@@ -643,16 +576,14 @@ export default class HarnessWorkerChanges extends View {
                 )
               )
           )
-          // Selected file action bar
+          // Selected file header bar
           .when(Boolean(activeFile), (e2) =>
             e2.child(
               h_flex()
                 .flex_none()
                 .px(8)
                 .py(6)
-                .gap(6)
                 .items_center()
-                .justify_between()
                 .bg(t.chrome)
                 .border_b(1)
                 .border_color(t.border)
@@ -665,58 +596,6 @@ export default class HarnessWorkerChanges extends View {
                     .text_color(t.foreground)
                     .truncate()
                     .child(activeFile.path)
-                )
-                .child(
-                  h_flex()
-                    .gap(5)
-                    .items_center()
-                    .child(
-                      this.btn(
-                        t,
-                        "harness-wc-review",
-                        "Ask Review",
-                        (_e, cx2) => this.askReview(cx2, activeFile),
-                        { h: 22, px: 7, textSize: 10.5 }
-                      )
-                    )
-                    .when(!activeFile.isDir && this.confirmRevert !== activeFile.path, (e3) =>
-                      e3.child(
-                        this.btn(
-                          t,
-                          "harness-wc-revert",
-                          activeFile.untracked ? "Delete File" : "Revert",
-                          (_e, cx2) => {
-                            this.confirmRevert = activeFile.path;
-                            cx2.notify();
-                          },
-                          { dangerOutline: true, h: 22, px: 7, textSize: 10.5 }
-                        )
-                      )
-                    )
-                    .when(!activeFile.isDir && this.confirmRevert === activeFile.path, (e3) =>
-                      e3
-                        .child(
-                          this.btn(
-                            t,
-                            "harness-wc-revert-ok",
-                            "Sure?",
-                            (_e, cx2) => this.revertFile(cx2, activeFile),
-                            { danger: true, h: 22, px: 7, textSize: 10.5 }
-                          )
-                        )
-                        .child(
-                          this.btn(
-                            t,
-                            "harness-wc-revert-cancel",
-                            "Cancel",
-                            (_e, cx2) => {
-                              this.confirmRevert = null;
-                              cx2.notify();
-                            },
-                            { h: 22, px: 6, textSize: 10.5 }
-                          )
-                        )
-                    )
                 )
             )
           )
