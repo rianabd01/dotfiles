@@ -28,10 +28,11 @@ HERDR_CORE_SRC="${DOTFILES_DIR}/shared/herdr/herdr-core"
 HERDR_APP_DST="${CONFIG_DIR}/herdr-app"
 HERDR_CORE_DST="${CONFIG_DIR}/herdr-core"
 
-mkdir -p "${HERDR_APP_DST}/harness" "${HERDR_APP_DST}/layouts" "${HERDR_APP_DST}/mods" "${HERDR_CORE_DST}/templates" "${HOME}/.local/bin"
+mkdir -p "${HERDR_APP_DST}/harness/worker-rules" "${HERDR_APP_DST}/layouts" "${HERDR_APP_DST}/mods" "${HERDR_CORE_DST}/templates" "${HOME}/.local/bin"
 
 cp "${HERDR_APP_SRC}/AGENTS.local.md" "${HERDR_APP_DST}/AGENTS.local.md"
 cp "${HERDR_APP_SRC}/harness/COORDINATOR_PROMPT.md" "${HERDR_APP_DST}/harness/COORDINATOR_PROMPT.md"
+cp "${HERDR_APP_SRC}/harness/worker-rules/AGENTS.md" "${HERDR_APP_DST}/harness/worker-rules/AGENTS.md"
 cp "${HERDR_APP_SRC}/harness/harness-cli.mjs" "${HERDR_APP_DST}/harness/harness-cli.mjs"
 chmod +x "${HERDR_APP_DST}/harness/harness-cli.mjs"
 ln -sfn "${HERDR_APP_DST}/harness/harness-cli.mjs" "${HOME}/.local/bin/herdr-harness"

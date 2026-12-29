@@ -46,30 +46,68 @@ function findNode(node, id) {
   return null;
 }
 
+function setWorkerLiveTerm(tree, content) {
+  let termNode = findNode(tree, "worker-live-term");
+  if (termNode) {
+    termNode.content = content;
+    return;
+  }
+  const body = findNode(tree, "worker-body");
+  if (body && Array.isArray(body.children)) {
+    body.children.unshift({
+      id: "worker-live-term",
+      type: "block",
+      content,
+      size: { weight: 1.35 },
+      min: 260,
+      background: "background",
+    });
+  }
+}
+
 function openLiveWorker(w) {
+  setShared("harness.activeKind", "worker");
   setShared("harness.selectedWorker", w.name);
+  setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", w.address);
   setShared("harness.activeWorkerProject", w.project || "");
   setShared("harness.tab", "workers");
   const tree = JSON.parse(JSON.stringify(layout()));
-  const termNode = findNode(tree, "worker-live-term");
-  if (termNode) {
-    termNode.content = { terminal: w.address };
-  }
+  setWorkerLiveTerm(tree, { terminal: w.address });
+  const histNode = findNode(tree, "worker-history");
+  if (histNode) histNode.hidden = false;
+  const stack = findNode(tree, "center-stack");
+  if (stack) stack.active = "worker-view";
+  run("layout.set", { layout: tree });
+}
+
+function openLiveProcess(p) {
+  setShared("harness.activeKind", "process");
+  setShared("harness.selectedWorker", null);
+  setShared("harness.selectedProcess", p.address);
+  setShared("harness.activeWorkerAddr", p.address);
+  setShared("harness.activeWorkerProject", p.project || "");
+  const tree = JSON.parse(JSON.stringify(layout()));
+  setWorkerLiveTerm(tree, { terminal: p.address });
+  const changesNode = findNode(tree, "worker-changes");
+  if (changesNode) changesNode.hidden = true;
+  const histNode = findNode(tree, "worker-history");
+  if (histNode) histNode.hidden = true;
   const stack = findNode(tree, "center-stack");
   if (stack) stack.active = "worker-view";
   run("layout.set", { layout: tree });
 }
 
 function returnToBoard() {
+  setShared("harness.activeKind", null);
   setShared("harness.selectedWorker", null);
+  setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", null);
   setShared("harness.activeWorkerProject", null);
   const tree = JSON.parse(JSON.stringify(layout()));
-  const termNode = findNode(tree, "worker-live-term");
-  if (termNode) {
-    termNode.content = { mod: "harness-worker-bar", props: { placeholder: true } };
-  }
+  setWorkerLiveTerm(tree, { mod: "harness-worker-bar", props: { placeholder: true } });
+  const histNode = findNode(tree, "worker-history");
+  if (histNode) histNode.hidden = false;
   const stack = findNode(tree, "center-stack");
   if (stack) stack.active = "board";
   run("layout.set", { layout: tree });
@@ -86,13 +124,14 @@ function defaultState() {
     inbox: [],
     tasks: [],
     workers: {},
+    processes: {},
     history: [],
   };
 }
 
 function termNum(addr) {
-  const m = /^t(\d+)$/.exec(String(addr || ""));
-  return m ? Number(m[1]) : 0;
+  const m = /^t([0-9a-f]+)$/i.exec(String(addr || ""));
+  return m ? parseInt(m[1], 16) : 0;
 }
 
 function isPlainShell(term) {
@@ -124,6 +163,7 @@ export default class HarnessSidebar extends View {
     this.spawnFolder = "";
     this.spawning = false;
     this.startingCoord = false;
+    this.startingProc = false;
     this.nameInput = InputState.new({ placeholder: "worker-name (e.g. api-be)" });
     this.taskInput = InputState.new({ placeholder: "initial task (optional, Enter to run)" });
     this.nameInput.on("submit", (_e, cx2) => this.spawnWorker(cx2));
@@ -165,6 +205,7 @@ export default class HarnessSidebar extends View {
           inbox: Array.isArray(parsed.inbox) ? parsed.inbox : [],
           tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
           workers: parsed.workers && typeof parsed.workers === "object" ? parsed.workers : {},
+          processes: parsed.processes && typeof parsed.processes === "object" ? parsed.processes : {},
         };
       }
     } catch {
@@ -220,12 +261,13 @@ export default class HarnessSidebar extends View {
     const tracked = this.state.workers || {};
     const map = new Map();
 
-    // Live workers first (strictly labeled/parented/tracked)
+    // Live workers first (strictly labeled/parented/tracked, excluding processes)
     for (const term of live) {
       if (coordAddr && term.address === coordAddr) continue;
+      if (term.labels?.["harness.role"] === "process") continue;
       const isWorker =
-        (term.labels && term.labels["harness.role"] === "worker") ||
-        (coordAddr && term.parent === coordAddr) ||
+        term.labels?.["harness.role"] === "worker" ||
+        (coordAddr && term.parent === coordAddr && Boolean(term.program?.agent)) ||
         (term.name && Boolean(tracked[term.name]));
       if (!isWorker) continue;
       const key = term.name || term.address;
@@ -381,6 +423,99 @@ export default class HarnessSidebar extends View {
     });
   }
 
+  getProcessList(allTerms, coord, workers) {
+    const coordAddr = coord ? coord.address : null;
+    const live = allTerms.filter((t) => !t.state || t.state === "live");
+    const liveWorkerAddrs = new Set(workers.filter((w) => w.live).map((w) => w.address));
+    const workerByAddr = new Map(workers.filter((w) => w.live).map((w) => [w.address, w]));
+    const trackedProcs = this.state.processes || {};
+    const list = [];
+
+    for (const term of live) {
+      if (coordAddr && term.address === coordAddr) continue;
+      if (liveWorkerAddrs.has(term.address)) continue;
+      const isProc =
+        term.labels?.["harness.role"] === "process" ||
+        (term.parent && liveWorkerAddrs.has(term.parent)) ||
+        (coordAddr && term.parent === coordAddr && !term.program?.agent) ||
+        (term.name && Boolean(trackedProcs[term.name]));
+      if (!isProc) continue;
+      const meta = (term.name && trackedProcs[term.name]) || {};
+      const parentWorker = term.parent ? workerByAddr.get(term.parent) : null;
+      const parentName = parentWorker
+        ? parentWorker.name
+        : coordAddr && term.parent === coordAddr
+        ? coord.name || this.state.config.coordinatorName || "Sir RWA"
+        : "";
+      const project =
+        term.labels?.["harness.project"] ||
+        meta.project ||
+        (term.cwd ? term.cwd.split("/").pop() : "");
+      const cmd = term.labels?.["harness.cmd"] || meta.cmd || "";
+      const cleanTitle =
+        term.title && term.title !== term.address && !/^t[0-9a-f]+$/i.test(term.title)
+          ? term.title
+          : "";
+      const programName = term.program?.name || "";
+      list.push({
+        key: term.address,
+        name: term.name || meta.name || term.address,
+        address: term.address,
+        project,
+        cmd: cmd || cleanTitle || programName,
+        cwd: term.cwd || meta.cwd || "",
+        parentName,
+        live: true,
+      });
+    }
+
+    return list.sort((a, b) => termNum(b.address) - termNum(a.address));
+  }
+
+  startProcess(cx) {
+    if (this.startingProc) return;
+    this.startingProc = true;
+    cx.notify();
+    const activeAddr = shared("harness.activeWorkerAddr") || null;
+    const activeTerm = activeAddr ? terminals().find((x) => x.address === activeAddr) : null;
+    const cwd = activeTerm?.cwd || this.state.config.projectsRoot || home() + "/Project";
+    const args = ["process", "start", "--cwd", cwd];
+
+    cx.spawn(async (cx2) => {
+      try {
+        const res = await exec("herdr-harness", args, { timeout: 30000 });
+        if (res.code === 0) {
+          let started = null;
+          try {
+            started = JSON.parse(res.stdout)?.process || null;
+          } catch {
+            // ignore
+          }
+          await this.loadData();
+          if (started?.address) {
+            openLiveProcess({
+              name: started.name || started.address,
+              address: started.address,
+              project: started.project || "",
+            });
+            run("pane.focus", { terminal: started.address });
+          }
+        } else {
+          notify({
+            title: "Failed to start process",
+            body: (res.stderr || res.stdout || "").slice(0, 180),
+            level: "error",
+          });
+        }
+      } catch (err) {
+        notify({ title: "Failed to start process", body: String(err), level: "error" });
+      } finally {
+        this.startingProc = false;
+        cx2.notify();
+      }
+    });
+  }
+
   statusDot(t, status, size = 7) {
     if (status === "working") {
       return svg("mods/workspace-chrome/spinner.svg")
@@ -402,12 +537,14 @@ export default class HarnessSidebar extends View {
     const liveAgents = agents();
     const coord = this.findCoordinator(allTerms, liveAgents);
     const workers = this.getWorkerList(allTerms, coord);
+    const processes = this.getProcessList(allTerms, coord, workers);
     const liveWorkerCount = workers.filter((w) => w.live).length;
     const maxWorkers = this.state.config.maxWorkers || 20;
     const pendingInbox = (this.state.inbox || []).filter((i) => i.status !== "answered").length;
     const blockedWorkers = workers.filter((w) => w.live && w.status === "blocked").length;
     const totalBadge = pendingInbox + blockedWorkers;
     const selectedWorker = shared("harness.selectedWorker") || null;
+    const selectedProcess = shared("harness.selectedProcess") || null;
     const coordName = this.state.config.coordinatorName || "Sir RWA";
     const activeSpace = spaces().find((s) => s.active);
     const coordOnline = Boolean(coord);
@@ -836,6 +973,97 @@ export default class HarnessSidebar extends View {
                         .text_color(w.status === "blocked" && w.live ? t.blocked : stColor)
                         .truncate()
                         .child(sub || (w.live ? "Active" : "Offline"))
+                    )
+                );
+            })
+          )
+      )
+      // Running processes header
+      .child(
+        h_flex()
+          .px(4)
+          .pt(6)
+          .border_t(1)
+          .border_color(t.border)
+          .items_center()
+          .justify_between()
+          .child(
+            div()
+              .text_size(10.5)
+              .font_semibold()
+              .text_color(t.dim)
+              .child(`PROCESSES (${processes.length})`)
+          )
+          .child(
+            div()
+              .id("harness-sb-add-proc-btn")
+              .px(2)
+              .h(20)
+              .flex()
+              .items_center()
+              .text_size(11)
+              .text_color(this.startingProc ? t.accent : t.dim)
+              .cursor_pointer()
+              .hover((s) => s.text_color(t.foreground))
+              .on_click((_e, cx) => this.startProcess(cx))
+              .child(this.startingProc ? "Starting..." : "+ New")
+          )
+      )
+      // Running processes list
+      .child(
+        v_flex()
+          .id("harness-sb-proc-scroll")
+          .flex_none()
+          .max_h(220)
+          .gap(4)
+          .overflow_y_scrollbar()
+          .when(processes.length === 0, (el) =>
+            el.child(
+              div()
+                .px(4)
+                .py(6)
+                .text_size(11)
+                .text_color(t.dim)
+                .child("No running processes")
+            )
+          )
+          .children(
+            processes.map((p) => {
+              const active = selectedProcess === p.address;
+              const sub = [p.project, p.cmd || p.parentName].filter(Boolean).join(" · ");
+              return h_flex()
+                .id(`harness-sb-p-${p.address}`)
+                .px(9)
+                .py(6)
+                .gap(8)
+                .items_center()
+                .rounded(4)
+                .bg(active ? t.selected : t.chrome)
+                .cursor_pointer()
+                .hover((s) => s.bg(active ? t.selected : t.hover))
+                .on_click(() => openLiveProcess(p))
+                .child(div().size(7).flex_none().rounded(4).bg(t.done))
+                .child(
+                  v_flex()
+                    .flex_1()
+                    .min_w(0)
+                    .gap(1)
+                    .child(
+                      div()
+                        .text_size(12)
+                        .font_medium()
+                        .text_color(t.foreground)
+                        .truncate()
+                        .child(p.name)
+                    )
+                    .when(Boolean(sub), (e2) =>
+                      e2.child(
+                        div()
+                          .text_size(10.5)
+                          .text_color(t.dim)
+                          .truncate()
+                          .child(sub)
+                      )
                     )
                 );
             })

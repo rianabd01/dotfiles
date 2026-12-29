@@ -90,7 +90,7 @@
                 "mod": "harness-worker-history"
               },
               "size": {
-                "px": 76
+                "px": 200
               },
               "min": 74,
               "max": 420
@@ -105,7 +105,7 @@
       ],
       "active": "board",
       "size": {
-        "weight": 1.5284193754196167
+        "weight": 1.2487212419509888
       },
       "min": 360
     },
@@ -167,7 +167,7 @@
         }
       ],
       "size": {
-        "weight": 0.7215805649757385
+        "weight": 1.0012787580490112
       },
       "min": 300,
       "resizable": false

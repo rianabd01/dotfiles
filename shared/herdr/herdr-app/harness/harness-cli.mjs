@@ -6,6 +6,8 @@ import { execFileSync } from "node:child_process";
 
 const HOME = os.homedir();
 const HARNESS_DIR = path.join(HOME, ".config", "herdr-app", "harness");
+const WORKER_RULES_DIR = path.join(HARNESS_DIR, "worker-rules");
+const WORKER_RULE_PATH = path.join(WORKER_RULES_DIR, "AGENTS.md");
 const STATE_PATH = path.join(HARNESS_DIR, "state.json");
 const CODEX_SESSIONS_DIR = path.join(HOME, ".codex", "sessions");
 const CLAUDE_PROJECTS_DIR = path.join(HOME, ".claude", "projects");
@@ -20,6 +22,7 @@ const DEFAULT_STATE = {
   inbox: [],
   tasks: [],
   workers: {},
+  processes: {},
   history: [],
 };
 
@@ -40,6 +43,7 @@ function readState() {
       inbox: Array.isArray(parsed.inbox) ? parsed.inbox : [],
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
       workers: parsed.workers && typeof parsed.workers === "object" ? parsed.workers : {},
+      processes: parsed.processes && typeof parsed.processes === "object" ? parsed.processes : {},
       history: Array.isArray(parsed.history) ? parsed.history : [],
     };
   } catch {
@@ -108,8 +112,8 @@ function runCmd(cmd, args, opts = {}) {
 }
 
 function termNum(addr) {
-  const m = /^t(\d+)$/.exec(String(addr || ""));
-  return m ? Number(m[1]) : 0;
+  const m = /^t([0-9a-f]+)$/i.exec(String(addr || ""));
+  return m ? parseInt(m[1], 16) : 0;
 }
 
 function getHcTerminals(label = null) {
@@ -165,25 +169,110 @@ function findCoordinatorTerminal(state) {
   return pickBestCoordinator(candidates);
 }
 
+function isKnownAgent(name) {
+  const a = String(name || "").toLowerCase();
+  return a === "codex" || a === "agy" || a === "antigravity" || a === "opencode" || a === "gemini" || a === "claude";
+}
+
 function getLiveWorkers(state) {
   const coord = findCoordinatorTerminal(state);
   const coordAddr = coord ? coord.address : null;
+  const procAddrs = new Set(getHcTerminals("harness.role=process").map((t) => t.address));
   const labeled = getHcTerminals("harness.role=worker");
   return labeled.filter((t) => {
     if (t.state && t.state !== "live") return false;
     if (coordAddr && t.address === coordAddr) return false;
+    if (procAddrs.has(t.address)) return false;
     return true;
   });
 }
 
+function getLiveProcesses(state) {
+  const coord = findCoordinatorTerminal(state);
+  const coordAddr = coord ? coord.address : null;
+  const liveWorkers = getLiveWorkers(state);
+  const workerAddrs = new Set(liveWorkers.map((w) => w.address));
+  const trackedProcs = state.processes || {};
+  const labeledProcs = getHcTerminals("harness.role=process");
+  const allLive = getHcTerminals().filter((t) => !t.state || t.state === "live");
+  const map = new Map();
+
+  for (const t of labeledProcs) {
+    if (t.state && t.state !== "live") continue;
+    if (coordAddr && t.address === coordAddr) continue;
+    if (workerAddrs.has(t.address)) continue;
+    const meta = (t.name && trackedProcs[t.name]) || {};
+    map.set(t.address, {
+      address: t.address,
+      name: t.name || meta.name || t.address,
+      agent: t.agent || null,
+      status: t.status || "idle",
+      cwd: t.cwd || meta.cwd || null,
+      project: meta.project || (t.cwd ? path.basename(t.cwd) : ""),
+      cmd: meta.cmd || "",
+      parent: t.parent || meta.parent || null,
+    });
+  }
+
+  for (const t of allLive) {
+    if (map.has(t.address)) continue;
+    if (coordAddr && t.address === coordAddr) continue;
+    if (workerAddrs.has(t.address)) continue;
+    const childOfWorker = t.parent && workerAddrs.has(t.parent);
+    const nonAgentChildOfCoord = coordAddr && t.parent === coordAddr && !isKnownAgent(t.agent);
+    const trackedByName = t.name && Boolean(trackedProcs[t.name]);
+    if (!childOfWorker && !nonAgentChildOfCoord && !trackedByName) continue;
+    const meta = (t.name && trackedProcs[t.name]) || {};
+    map.set(t.address, {
+      address: t.address,
+      name: t.name || meta.name || t.address,
+      agent: t.agent || null,
+      status: t.status || "idle",
+      cwd: t.cwd || meta.cwd || null,
+      project: meta.project || (t.cwd ? path.basename(t.cwd) : ""),
+      cmd: meta.cmd || "",
+      parent: t.parent || meta.parent || null,
+    });
+  }
+
+  return Array.from(map.values()).sort((a, b) => termNum(b.address) - termNum(a.address));
+}
+
+function readWorkerRule() {
+  try {
+    return fs.readFileSync(WORKER_RULE_PATH, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
 function agentCommand(agent, task) {
   const a = String(agent || "agy").toLowerCase();
+  const rule = readWorkerRule();
   if (a === "codex") {
-    return ["codex", "--no-daemon", "--sandbox", "danger-full-access", ...(task ? [task] : [])];
+    const args = ["codex", "--no-daemon", "--sandbox", "danger-full-access"];
+    if (rule) {
+      args.push("-c", `developer_instructions=${JSON.stringify(rule)}`);
+    }
+    if (task) args.push(task);
+    return args;
   }
-  if (a === "opencode") return task ? ["opencode", task] : ["opencode"];
-  if (a === "gemini") return task ? ["gemini", task] : ["gemini"];
-  return task ? ["agy", "-i", task] : ["agy"];
+  if (a === "opencode") {
+    const combined = rule ? (task ? `${rule}\n\nTask:\n${task}` : rule) : task;
+    return combined ? ["opencode", combined] : ["opencode"];
+  }
+  if (a === "gemini") {
+    const combined = rule ? (task ? `${rule}\n\nTask:\n${task}` : rule) : task;
+    return combined ? ["gemini", combined] : ["gemini"];
+  }
+  const args = ["agy"];
+  if (fs.existsSync(WORKER_RULES_DIR)) {
+    args.push("--add-dir", WORKER_RULES_DIR);
+  }
+  if (task) {
+    args.push("-i", task);
+  }
+  return args;
 }
 
 function outJson(obj) {
@@ -235,6 +324,7 @@ function handleStatus() {
   const state = readState();
   const coord = findCoordinatorTerminal(state);
   const liveWorkers = getLiveWorkers(state);
+  const liveProcesses = getLiveProcesses(state);
   const openInbox = state.inbox.filter((i) => i.status !== "answered");
   const counts = { queue: 0, working: 0, blocked: 0, done: 0 };
   for (const t of state.tasks) {
@@ -261,6 +351,8 @@ function handleStatus() {
       status: w.status || "idle",
       cwd: w.cwd || null,
     })),
+    activeProcesses: liveProcesses.length,
+    processes: liveProcesses,
     openInboxCount: openInbox.length,
     kanbanCounts: counts,
     projects: listProjectDirs(state.config.projectsRoot),
@@ -633,6 +725,135 @@ function handleWorker(rest) {
   fail("Usage: worker <list|register|log|spawn|close>");
 }
 
+function handleProcess(rest) {
+  const sub = rest[0];
+  const { positional, flags } = parseFlags(rest.slice(1));
+  const state = readState();
+
+  if (sub === "list") {
+    outJson(getLiveProcesses(state));
+    return;
+  }
+
+  if (sub === "start") {
+    const cmd = flags.cmd ? String(flags.cmd).trim() : positional.join(" ").trim();
+    const cwd = flags.cwd ? String(flags.cwd) : state.config.projectsRoot;
+    const project = flags.project ? String(flags.project) : path.basename(cwd);
+    const parent = flags.parent ? String(flags.parent) : "";
+
+    const liveNames = new Set(
+      getHcTerminals()
+        .filter((t) => (!t.state || t.state === "live") && t.name)
+        .map((t) => t.name)
+    );
+
+    let name = "";
+    if (flags.name) {
+      name = sanitizeName(String(flags.name)) || "proc";
+      if (liveNames.has(name)) {
+        const suffix = Math.random().toString(36).slice(2, 6);
+        name = `${name.slice(0, 27)}-${suffix}`;
+      }
+    } else if (cmd) {
+      name = sanitizeName(cmd.replace(/[^a-zA-Z0-9_-]+/g, "-")) || "proc";
+      if (liveNames.has(name)) {
+        const suffix = Math.random().toString(36).slice(2, 6);
+        name = `${name.slice(0, 27)}-${suffix}`;
+      }
+    } else {
+      let n = 1;
+      while (liveNames.has(`proc-${n}`)) n++;
+      name = `proc-${n}`;
+    }
+
+    const hcArgs = [
+      "run",
+      "--bg",
+      "--no-notify",
+      "--json",
+      "--name",
+      name,
+      "--cwd",
+      cwd,
+      "--label",
+      "harness.role=process",
+      "--label",
+      `harness.project=${project}`,
+    ];
+    if (cmd) {
+      hcArgs.push("--label", `harness.cmd=${cmd.slice(0, 120)}`);
+    }
+    if (parent) {
+      hcArgs.push("--parent", parent);
+    }
+    hcArgs.push("--", "zsh");
+
+    const out = runCmd("hc", hcArgs, { timeout: 30000 });
+    let result = {};
+    try {
+      result = JSON.parse(out);
+    } catch {
+      result = { raw: out.trim() };
+    }
+    const address = result.address || (result.terminal && result.terminal.address) || name;
+
+    if (cmd) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+      runCmd("hc", ["send", address, cmd], { allowFail: true, timeout: 10000 });
+    }
+
+    const ts = nowIso();
+    const proc = {
+      name,
+      address,
+      cmd,
+      cwd,
+      project,
+      parent: parent || null,
+      createdAt: ts,
+    };
+    state.processes[name] = proc;
+    pushHistory(state, {
+      worker: name,
+      type: "status",
+      text: cmd ? `Process started: ${name} (${cmd})` : `Process started: ${name}`,
+    });
+    writeState(state);
+    outJson({ ok: true, process: proc, hc: result });
+    return;
+  }
+
+  if (sub === "stop" || sub === "kill" || sub === "rm") {
+    const rawName = flags.name || positional[0] || "";
+    const name = sanitizeName(rawName);
+    const addr = flags.address ? String(flags.address) : "";
+    if (!name && !addr) fail("Usage: process stop [--name <name>] [--address <addr>]");
+    const target = addr || (state.processes[name] && state.processes[name].address) || name;
+    if (target) {
+      runCmd("hc", ["kill", target], { allowFail: true, timeout: 10000 });
+    }
+    let removed = 0;
+    if (name && state.processes[name]) {
+      delete state.processes[name];
+      removed++;
+    }
+    if (addr) {
+      for (const [k, v] of Object.entries(state.processes)) {
+        if (v && v.address === addr) {
+          delete state.processes[k];
+          removed++;
+        }
+      }
+    }
+    pushHistory(state, { worker: name || addr, type: "status", text: `Process stopped: ${name || addr}` });
+    writeState(state);
+    outJson({ ok: true, name, address: addr || null, removed });
+    return;
+  }
+
+  fail("Usage: process <list|start|stop>");
+}
+
 function sendToCoordinatorInternal(state, message) {
   const coord = findCoordinatorTerminal(state);
   if (!coord) {
@@ -883,6 +1104,9 @@ function main() {
       case "spawn":
         handleWorker(["spawn", ...rest]);
         break;
+      case "process":
+        handleProcess(rest);
+        break;
       case "send-coordinator":
         handleSendCoordinator(rest);
         break;
@@ -903,6 +1127,7 @@ function main() {
             "herdr-harness inbox <list|add|update|answer|delete>",
             "herdr-harness task <list|add|update|delete>",
             "herdr-harness worker <list|register|log|spawn|close>",
+            'herdr-harness process <list|start|stop>',
             'herdr-harness spawn --name <w> --cwd <dir> [--project <p>] [--agent <a>] [--task "..."]',
             'herdr-harness send-coordinator --message "..."',
             "herdr-harness stats",

@@ -50,16 +50,36 @@ function findNode(node, id) {
   return null;
 }
 
+function setWorkerLiveTerm(tree, content) {
+  let termNode = findNode(tree, "worker-live-term");
+  if (termNode) {
+    termNode.content = content;
+    return;
+  }
+  const body = findNode(tree, "worker-body");
+  if (body && Array.isArray(body.children)) {
+    body.children.unshift({
+      id: "worker-live-term",
+      type: "block",
+      content,
+      size: { weight: 1.35 },
+      min: 260,
+      background: "background",
+    });
+  }
+}
+
 function openLiveWorker(w) {
+  setShared("harness.activeKind", "worker");
   setShared("harness.selectedWorker", w.name);
+  setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", w.address);
   setShared("harness.activeWorkerProject", w.project || "");
   setShared("harness.tab", "workers");
   const tree = JSON.parse(JSON.stringify(layout()));
-  const termNode = findNode(tree, "worker-live-term");
-  if (termNode) {
-    termNode.content = { terminal: w.address };
-  }
+  setWorkerLiveTerm(tree, { terminal: w.address });
+  const histNode = findNode(tree, "worker-history");
+  if (histNode) histNode.hidden = false;
   const stack = findNode(tree, "center-stack");
   if (stack) stack.active = "worker-view";
   run("layout.set", { layout: tree });
@@ -102,8 +122,8 @@ function fmtTime(iso) {
 }
 
 function termNum(addr) {
-  const m = /^t(\d+)$/.exec(String(addr || ""));
-  return m ? Number(m[1]) : 0;
+  const m = /^t([0-9a-f]+)$/i.exec(String(addr || ""));
+  return m ? parseInt(m[1], 16) : 0;
 }
 
 function isPlainShell(term) {
@@ -288,9 +308,10 @@ export default class HarnessBoard extends View {
 
     for (const term of live) {
       if (coordAddr && term.address === coordAddr) continue;
+      if (term.labels?.["harness.role"] === "process") continue;
       const isWorker =
-        (term.labels && term.labels["harness.role"] === "worker") ||
-        (coordAddr && term.parent === coordAddr) ||
+        term.labels?.["harness.role"] === "worker" ||
+        (coordAddr && term.parent === coordAddr && Boolean(term.program?.agent)) ||
         (term.name && Boolean(tracked[term.name]));
       if (!isWorker) continue;
       const key = term.name || term.address;

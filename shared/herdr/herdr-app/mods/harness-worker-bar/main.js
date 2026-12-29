@@ -23,15 +23,35 @@ function findNode(node, id) {
   return null;
 }
 
+function setWorkerLiveTerm(tree, content) {
+  let termNode = findNode(tree, "worker-live-term");
+  if (termNode) {
+    termNode.content = content;
+    return;
+  }
+  const body = findNode(tree, "worker-body");
+  if (body && Array.isArray(body.children)) {
+    body.children.unshift({
+      id: "worker-live-term",
+      type: "block",
+      content,
+      size: { weight: 1.35 },
+      min: 260,
+      background: "background",
+    });
+  }
+}
+
 function returnToBoard() {
+  setShared("harness.activeKind", null);
   setShared("harness.selectedWorker", null);
+  setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", null);
   setShared("harness.activeWorkerProject", null);
   const tree = JSON.parse(JSON.stringify(layout()));
-  const termNode = findNode(tree, "worker-live-term");
-  if (termNode) {
-    termNode.content = { mod: "harness-worker-bar", props: { placeholder: true } };
-  }
+  setWorkerLiveTerm(tree, { mod: "harness-worker-bar", props: { placeholder: true } });
+  const histNode = findNode(tree, "worker-history");
+  if (histNode) histNode.hidden = false;
   const stack = findNode(tree, "center-stack");
   if (stack) stack.active = "board";
   run("layout.set", { layout: tree });
@@ -45,17 +65,36 @@ export default class HarnessWorkerBar extends View {
   closeWorker(cx, name, addr) {
     cx.spawn(async (cx2) => {
       try {
+        this.confirmClose = false;
+        returnToBoard();
         if (addr) {
           run("terminal.kill", { terminal: addr });
         }
         const args = ["worker", "close", "--name", name || addr];
         if (addr) args.push("--address", addr);
         await exec("herdr-harness", args, { timeout: 15000 });
-        this.confirmClose = false;
-        returnToBoard();
         notify({ title: "Worker closed", body: name || addr, level: "info" });
       } catch (err) {
         notify({ title: "Failed to close worker", body: String(err), level: "error" });
+      }
+      cx2.notify();
+    });
+  }
+
+  stopProcess(cx, name, addr) {
+    cx.spawn(async (cx2) => {
+      try {
+        this.confirmClose = false;
+        returnToBoard();
+        if (addr) {
+          run("terminal.kill", { terminal: addr });
+        }
+        const args = ["process", "stop", "--name", name || addr];
+        if (addr) args.push("--address", addr);
+        await exec("herdr-harness", args, { timeout: 15000 });
+        notify({ title: "Process stopped", body: name || addr, level: "info" });
+      } catch (err) {
+        notify({ title: "Failed to stop process", body: String(err), level: "error" });
       }
       cx2.notify();
     });
@@ -71,7 +110,14 @@ export default class HarnessWorkerBar extends View {
     const treeTerm = findNode(layout(), "worker-live-term")?.content?.terminal || null;
     const addr = shared("harness.activeWorkerAddr") || treeTerm || null;
     const term = addr ? terminals().find((x) => x.address === addr) : null;
-    const name = shared("harness.selectedWorker") || term?.name || addr || "Worker";
+    const isProcess =
+      shared("harness.activeKind") === "process" ||
+      term?.labels?.["harness.role"] === "process";
+    const name =
+      term?.name ||
+      shared("harness.selectedWorker") ||
+      addr ||
+      (isProcess ? "Process" : "Worker");
     const changesOpen = !findNode(layout(), "worker-changes")?.hidden;
     const changesCount = Number(shared("harness.changesCount") || 0);
 
@@ -113,20 +159,22 @@ export default class HarnessWorkerBar extends View {
           .child(name)
       )
       .child(div().flex_1())
-      .child(
-        h_flex()
-          .id("harness-wb-changes")
-          .px(4)
-          .h(24)
-          .flex_none()
-          .items_center()
-          .text_size(11.5)
-          .font_medium()
-          .text_color(changesOpen ? t.accent : t.muted)
-          .cursor_pointer()
-          .hover((s) => s.text_color(t.foreground))
-          .on_click(() => run("layout.toggle", { id: "worker-changes" }))
-          .child(changesCount > 0 ? `Changes (${changesCount})` : "Changes")
+      .when(!isProcess, (el) =>
+        el.child(
+          h_flex()
+            .id("harness-wb-changes")
+            .px(4)
+            .h(24)
+            .flex_none()
+            .items_center()
+            .text_size(11.5)
+            .font_medium()
+            .text_color(changesOpen ? t.accent : t.muted)
+            .cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_click(() => run("layout.toggle", { id: "worker-changes" }))
+            .child(changesCount > 0 ? `Changes (${changesCount})` : "Changes")
+        )
       )
       .when(!this.confirmClose, (el) =>
         el.child(
@@ -139,7 +187,7 @@ export default class HarnessWorkerBar extends View {
             .text_color(t.dim)
             .cursor_pointer()
             .hover((s) => s.text_color(t.blocked))
-            .tooltip("Close Worker")
+            .tooltip(isProcess ? "Stop Process" : "Close Worker")
             .on_click((_e, cx) => {
               this.confirmClose = true;
               cx.notify();
@@ -161,7 +209,9 @@ export default class HarnessWorkerBar extends View {
               .text_color(t.blocked)
               .cursor_pointer()
               .hover((s) => s.opacity(0.8))
-              .on_click((_e, cx) => this.closeWorker(cx, name, addr))
+              .on_click((_e, cx) =>
+                isProcess ? this.stopProcess(cx, name, addr) : this.closeWorker(cx, name, addr)
+              )
               .child("Sure?")
           )
           .child(
