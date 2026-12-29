@@ -75,6 +75,7 @@ function openLiveWorker(w) {
   setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", w.address);
   setShared("harness.activeWorkerProject", w.project || "");
+  setShared("harness.changesCount", null);
   setShared("harness.tab", "workers");
   const tree = JSON.parse(JSON.stringify(layout()));
   setWorkerLiveTerm(tree, { terminal: w.address });

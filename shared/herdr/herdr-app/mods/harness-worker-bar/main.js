@@ -48,6 +48,7 @@ function returnToBoard() {
   setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", null);
   setShared("harness.activeWorkerProject", null);
+  setShared("harness.changesCount", null);
   const tree = JSON.parse(JSON.stringify(layout()));
   setWorkerLiveTerm(tree, { mod: "harness-worker-bar", props: { placeholder: true } });
   const histNode = findNode(tree, "worker-history");
@@ -60,9 +61,13 @@ function returnToBoard() {
 export default class HarnessWorkerBar extends View {
   init() {
     this.confirmClose = false;
+    this.closing = false;
+    this.lastAddr = null;
   }
 
   closeWorker(cx, name, addr) {
+    if (this.closing) return;
+    this.closing = true;
     cx.spawn(async (cx2) => {
       try {
         this.confirmClose = false;
@@ -72,16 +77,23 @@ export default class HarnessWorkerBar extends View {
         }
         const args = ["worker", "close", "--name", name || addr];
         if (addr) args.push("--address", addr);
-        await exec("herdr-harness", args, { timeout: 15000 });
+        const res = await exec("herdr-harness", args, { timeout: 15000 });
+        if (res.code !== 0) {
+          throw new Error((res.stderr || res.stdout || "close failed").slice(0, 160));
+        }
         notify({ title: "Worker closed", body: name || addr, level: "info" });
       } catch (err) {
-        notify({ title: "Failed to close worker", body: String(err), level: "error" });
+        notify({ title: "Failed to close worker", body: String(err?.message || err), level: "error" });
+      } finally {
+        this.closing = false;
+        cx2.notify();
       }
-      cx2.notify();
     });
   }
 
   stopProcess(cx, name, addr) {
+    if (this.closing) return;
+    this.closing = true;
     cx.spawn(async (cx2) => {
       try {
         this.confirmClose = false;
@@ -91,12 +103,17 @@ export default class HarnessWorkerBar extends View {
         }
         const args = ["process", "stop", "--name", name || addr];
         if (addr) args.push("--address", addr);
-        await exec("herdr-harness", args, { timeout: 15000 });
+        const res = await exec("herdr-harness", args, { timeout: 15000 });
+        if (res.code !== 0) {
+          throw new Error((res.stderr || res.stdout || "stop failed").slice(0, 160));
+        }
         notify({ title: "Process stopped", body: name || addr, level: "info" });
       } catch (err) {
-        notify({ title: "Failed to stop process", body: String(err), level: "error" });
+        notify({ title: "Failed to stop process", body: String(err?.message || err), level: "error" });
+      } finally {
+        this.closing = false;
+        cx2.notify();
       }
-      cx2.notify();
     });
   }
 
@@ -109,6 +126,10 @@ export default class HarnessWorkerBar extends View {
 
     const treeTerm = findNode(layout(), "worker-live-term")?.content?.terminal || null;
     const addr = shared("harness.activeWorkerAddr") || treeTerm || null;
+    if (addr !== this.lastAddr) {
+      this.lastAddr = addr;
+      this.confirmClose = false;
+    }
     const term = addr ? terminals().find((x) => x.address === addr) : null;
     const isProcess =
       shared("harness.activeKind") === "process" ||
@@ -119,7 +140,9 @@ export default class HarnessWorkerBar extends View {
       addr ||
       (isProcess ? "Process" : "Worker");
     const changesOpen = !findNode(layout(), "worker-changes")?.hidden;
-    const changesCount = Number(shared("harness.changesCount") || 0);
+    const cc = shared("harness.changesCount");
+    const changesCount =
+      cc && typeof cc === "object" ? (cc.addr === addr ? Number(cc.count || 0) : 0) : 0;
 
     return h_flex()
       .id("harness-worker-bar")

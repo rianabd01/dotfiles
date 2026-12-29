@@ -71,6 +71,7 @@ function openLiveWorker(w) {
   setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", w.address);
   setShared("harness.activeWorkerProject", w.project || "");
+  setShared("harness.changesCount", null);
   setShared("harness.tab", "workers");
   const tree = JSON.parse(JSON.stringify(layout()));
   setWorkerLiveTerm(tree, { terminal: w.address });
@@ -87,6 +88,7 @@ function openLiveProcess(p) {
   setShared("harness.selectedProcess", p.address);
   setShared("harness.activeWorkerAddr", p.address);
   setShared("harness.activeWorkerProject", p.project || "");
+  setShared("harness.changesCount", null);
   const tree = JSON.parse(JSON.stringify(layout()));
   setWorkerLiveTerm(tree, { terminal: p.address });
   const changesNode = findNode(tree, "worker-changes");
@@ -104,6 +106,7 @@ function returnToBoard() {
   setShared("harness.selectedProcess", null);
   setShared("harness.activeWorkerAddr", null);
   setShared("harness.activeWorkerProject", null);
+  setShared("harness.changesCount", null);
   const tree = JSON.parse(JSON.stringify(layout()));
   setWorkerLiveTerm(tree, { mod: "harness-worker-bar", props: { placeholder: true } });
   const histNode = findNode(tree, "worker-history");
