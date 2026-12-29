@@ -1,0 +1,189 @@
+{
+  "id": "root",
+  "type": "row",
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "block",
+      "content": {
+        "mod": "harness-sidebar"
+      },
+      "size": {
+        "px": 256
+      },
+      "min": 190,
+      "max": 360
+    },
+    {
+      "id": "center-stack",
+      "type": "stack",
+      "children": [
+        {
+          "id": "board",
+          "type": "block",
+          "content": {
+            "mod": "harness-board"
+          }
+        },
+        {
+          "id": "worker-view",
+          "type": "column",
+          "children": [
+            {
+              "id": "worker-bar",
+              "type": "block",
+              "content": {
+                "mod": "harness-worker-bar"
+              },
+              "size": {
+                "px": 42
+              },
+              "resizable": false
+            },
+            {
+              "id": "worker-body",
+              "type": "row",
+              "children": [
+                {
+                  "id": "worker-live-term",
+                  "type": "block",
+                  "content": {
+                    "mod": "harness-worker-bar",
+                    "props": {
+                      "placeholder": true
+                    }
+                  },
+                  "size": {
+                    "weight": 1.350000023841858
+                  },
+                  "min": 260,
+                  "background": "background"
+                },
+                {
+                  "id": "worker-changes",
+                  "type": "block",
+                  "content": {
+                    "mod": "harness-worker-changes"
+                  },
+                  "size": {
+                    "px": 289
+                  },
+                  "min": 240,
+                  "max": 680,
+                  "hidden": true
+                }
+              ],
+              "size": {
+                "weight": 2.200000047683716
+              },
+              "min": 220,
+              "divider": {
+                "width": 1,
+                "color": "border",
+                "hover": "accent"
+              }
+            },
+            {
+              "id": "worker-history",
+              "type": "block",
+              "content": {
+                "mod": "harness-worker-history"
+              },
+              "size": {
+                "px": 76
+              },
+              "min": 74,
+              "max": 420
+            }
+          ],
+          "divider": {
+            "width": 1,
+            "color": "border",
+            "hover": "accent"
+          }
+        }
+      ],
+      "active": "board",
+      "size": {
+        "weight": 1.5284193754196167
+      },
+      "min": 360
+    },
+    {
+      "id": "coord-col",
+      "type": "column",
+      "children": [
+        {
+          "id": "coord-drag",
+          "type": "block",
+          "content": {
+            "mod": "harness-pane",
+            "props": {
+              "spacer": true
+            }
+          },
+          "size": {
+            "px": 10
+          },
+          "background": "chrome",
+          "window_drag": true
+        },
+        {
+          "id": "coord-main",
+          "type": "block",
+          "content": {
+            "tab": "active",
+            "pane": {
+              "header": {
+                "content": {
+                  "mod": "harness-pane"
+                },
+                "height": 32
+              },
+              "background": "background",
+              "focus": {
+                "width": 1,
+                "color": "accent"
+              },
+              "focus_lone": false,
+              "corners": {
+                "radii": [
+                  4,
+                  4,
+                  4,
+                  4
+                ],
+                "outside": "chrome"
+              },
+              "gap": 6,
+              "lone": true
+            }
+          },
+          "background": "chrome",
+          "padding": [
+            0,
+            8
+          ]
+        }
+      ],
+      "size": {
+        "weight": 0.7215805649757385
+      },
+      "min": 300,
+      "resizable": false
+    }
+  ],
+  "title": "Harness",
+  "background": "chrome",
+  "divider": {
+    "width": 1,
+    "color": "border",
+    "hover": "accent"
+  },
+  "titlebar": "none",
+  "traffic_lights": [
+    14,
+    14
+  ],
+  "preview": "layouts/harness.svg"
+}

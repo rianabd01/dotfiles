@@ -1,15 +1,21 @@
-# Windows system files
+# OS files
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+.DS_Store
 
 # Backups
 *.bak
 *.tmp
 
-# Credentials / Secrets (jangan pernah commit token/key)
+# Secrets
 *.key
 *.pem
 .env
 .env.*
 !*.example
+
+# Herdr generated / runtime files
+gpui-kit.d.ts
+jsconfig.json
+shared/herdr/herdr-app/harness/state.json

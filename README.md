@@ -1,72 +1,41 @@
-# 🌐 dotfiles (Cross-Platform)
+# dotfiles
 
-Repository kumpulan file konfigurasi (dotfiles) pribadi milik [@rianabd01](https://github.com/rianabd01).
+Cross-platform configs for Alacritty, Zed, and Herdr.
 
-Dirancang modular dan mandiri (tanpa linking real-time) agar konfigurasi lokal di komputer tetap independen, aman, dan dapat disinkronkan ke Git kapan pun dibutuhkan.
-
----
-
-## 📁 Struktur Direktori
+## Structure
 
 ```text
-dotfiles/
-├── shared/                      # 🌐 File konfigurasi
-│   ├── alacritty/
-│   │   ├── alacritty.toml      # Konfigurasi Alacritty (tema One Dark, padding, font)
-│   │   ├── cmd.ico
-│   │   └── Terminal.ico
-│   └── zed/
-│       ├── settings.json       # Pengaturan editor Zed (Catppuccin Mocha, 3270 font, model AI)
-│       └── AGENTS.md           # Prompt pedoman behavioral & coding guidelines untuk Zed Agent
-│
-├── scripts/                     # 🛠️ Script utilitas
-│   ├── sync-to-repo.ps1        # Salin config dari AppData Windows ke repo dotfiles
-│   ├── install-windows.ps1     # Terapkan config dari repo ke AppData Windows
-│   ├── install-linux.sh        # Terapkan config untuk Linux (~/.config)
-│   └── install-macos.sh        # Terapkan config untuk macOS (~/.config)
-│
-├── .gitignore
-└── README.md
+shared/
+├── alacritty/   # Alacritty theme & icons
+├── herdr/       # Herdr harness layout, mods, CLI, and templates
+└── zed/         # Zed settings & AGENTS.md
+scripts/
+├── install-macos.sh
+├── install-linux.sh
+├── install-windows.ps1
+├── sync-herdr-to-repo.sh
+└── sync-to-repo.ps1
 ```
 
----
+## Install
 
-## 🔄 Cara Menyimpan Perubahan Lokal ke GitHub
-
-Ketika kamu selesai mengubah setting di Zed atau Alacritty dan ingin menyimpannya ke GitHub:
-
-1. **Jalankan script sync ke repo**:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File "$HOME\dotfiles\scripts\sync-to-repo.ps1"
-   ```
-
-2. **Commit dan Push ke Git**:
-   ```powershell
-   cd $HOME\dotfiles
-   git status
-   git add .
-   git commit -m "update zed and alacritty configs"
-   git push
-   ```
-
----
-
-## 🚀 Cara Setup / Pasang di Komputer Baru
-
-Clone repository ini ke folder home:
 ```bash
-git clone https://github.com/rianabd01/dotfiles.git $HOME/dotfiles
+# macOS (Alacritty, Zed, Herdr harness + ~/.local/bin/herdr-harness)
+bash ~/dotfiles/scripts/install-macos.sh
+
+# Linux
+bash ~/dotfiles/scripts/install-linux.sh
+
+# Windows
+powershell -ExecutionPolicy Bypass -File "$HOME\dotfiles\scripts\install-windows.ps1"
 ```
 
-- **Windows**:
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File "$HOME\dotfiles\scripts\install-windows.ps1"
-  ```
-- **Linux**:
-  ```bash
-  bash ~/dotfiles/scripts/install-linux.sh
-  ```
-- **macOS**:
-  ```bash
-  bash ~/dotfiles/scripts/install-macos.sh
-  ```
+## Sync
+
+```bash
+# macOS (Herdr harness)
+bash ~/dotfiles/scripts/sync-herdr-to-repo.sh && git -C ~/dotfiles add . && git -C ~/dotfiles commit -m "update herdr harness" && git -C ~/dotfiles push
+
+# Windows (Alacritty & Zed)
+powershell -ExecutionPolicy Bypass -File "$HOME\dotfiles\scripts\sync-to-repo.ps1"
+```
