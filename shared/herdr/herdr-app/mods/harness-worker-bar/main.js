@@ -9,6 +9,7 @@ import {
   shared,
   setShared,
   layout,
+  checking,
   exec,
   notify,
 } from "herdr";
@@ -63,6 +64,9 @@ export default class HarnessWorkerBar extends View {
     this.confirmClose = false;
     this.closing = false;
     this.lastAddr = null;
+    if (!checking()) {
+      setShared("harness.changesCount", null);
+    }
   }
 
   closeWorker(cx, name, addr) {

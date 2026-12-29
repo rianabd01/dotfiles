@@ -640,6 +640,14 @@ export default class HarnessBoard extends View {
   closeWorker(cx, w) {
     cx.spawn(async (cx2) => {
       try {
+        const tree = JSON.parse(JSON.stringify(layout()));
+        const liveTerm = findNode(tree, "worker-live-term");
+        if (liveTerm && w.address && liveTerm.content?.terminal === w.address) {
+          setWorkerLiveTerm(tree, { mod: "harness-worker-bar", props: { placeholder: true } });
+          const stack = findNode(tree, "center-stack");
+          if (stack) stack.active = "board";
+          run("layout.set", { layout: tree });
+        }
         if (w.live && w.address) {
           run("terminal.kill", { terminal: w.address });
         }
@@ -647,8 +655,12 @@ export default class HarnessBoard extends View {
         if (w.address) args.push("--address", w.address);
         await exec("herdr-harness", args, { timeout: 15000 });
         this.confirmCloseWorker = null;
+        setShared("harness.activeKind", null);
         setShared("harness.selectedWorker", null);
+        setShared("harness.selectedProcess", null);
         setShared("harness.activeWorkerAddr", null);
+        setShared("harness.activeWorkerProject", null);
+        setShared("harness.changesCount", null);
         await this.loadState();
         notify({ title: "Worker closed", body: w.name, level: "info" });
       } catch (err) {
